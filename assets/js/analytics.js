@@ -79,4 +79,19 @@
     // 2つのドメインを1つのサイトとして数える
     linker: { domains: ['kinoshita.studio', 'kinoshitastudio.com'] }
   });
+
+  /* ⭐ 問い合わせの入口を数える（2026-12-02 木下「向こうから来る地盤をつめよう」）
+     メール・電話・LINE のリンクを押したら「contact_click」を送る（method＝mail / tel / line）。
+     GA4 の標準の計測は、mailto と tel を数えないため。
+     GA4 の管理 →「イベント」で contact_click を「キーイベント」にすると、どのページから問い合わせに来たかが見える。 */
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (!a) return;
+    var h = a.getAttribute('href') || '', m = '';
+    if (/^mailto:/i.test(h)) m = 'mail';
+    else if (/^tel:/i.test(h)) m = 'tel';
+    else if (/(^|\/\/)(page\.)?line\.me\//i.test(h) || /lin\.ee\//i.test(h)) m = 'line';
+    if (!m) return;
+    gtag('event', 'contact_click', { method: m, link_text: (a.textContent || '').trim().slice(0, 60), page_path: location.pathname });
+  }, true);
 })();
