@@ -255,6 +255,13 @@
     <input type="range" id="kLine" min="60" max="300" value="150">
     <div class="row"><span class="n">折り返し（字数）</span><output id="oWrap">4</output></div>
     <input type="range" id="kWrap" min="1" max="20" value="4">
+    <!-- 2026-12-05 木下「字送りをひとつひとつの文字でできるようにしたい。くを選択するとそれを自由に移動」「command z で戻れるように」 -->
+    <div class="row" style="margin-top:12px"><span class="n">1字ずつ</span><output id="oPick">—</output></div>
+    <div class="hint" style="margin:0 0 6px">盤の字を押して選ぶ→引いて動かす。矢印で少し（shift で大きく）・［ ］で大きさ・esc で選ぶのをやめる。⌘Z で戻る・⌘⇧Z でやり直す。</div>
+    <div class="row"><span class="n">選んだ字の大きさ（%）</span><output id="oPickS">100</output></div>
+    <input type="range" id="kPickS" min="40" max="200" value="100">
+    <button class="btn" id="bPickReset" style="margin-top:6px">選んだ字をもとの位置に</button>
+    <button class="btn" id="bAdjReset" style="margin-top:6px">全部の字をもとの位置に</button>
   </div>
 
   <!-- ══ ④ 見る ═════════════════════════════════════════════ -->
@@ -426,6 +433,7 @@ const S = {
   kumi:{ dir:'v', lead:104, line:150, wrap:4 },
   lay:{ w:1000, h:1437, size:276, x:33, y:30, open:54 },
   out:{ long:2400 },
+  adj:[],   /* 2026-12-05 1字ずつの動かし＝[{dx,dy,s}]（dx,dy は字の大きさに対する割合）・字の並び順（空白を除く） */
 };
 let FONT = null;          /* opentype.js の書体（読ませたとき） */
 let photo = null;
@@ -1064,6 +1072,20 @@ function runPos(m, size){
   const runH = H ? lineStep*(lines-1) : step*(inLine-1);
   return { pos, runW, runH, lines, step, lineStep };
 }
+/* ══⭐ 1字ずつの置き場（2026-12-05）══
+   ⭐ 組みの式（runPos）で決まる位置に、字ごとの動かし S.adj[i] を足す。大きく・試し組み・書き出しが全部ここを通る。
+   ⚠️ 字の並び順で持つ＝字を打ち替えると、同じ番目の字に動かしが残る。 */
+function placeList(BW, BH){
+  let chars, size, bx, by, R;
+  if(S.view === 'one'){ chars = bigChars(); size = 640; R = runPos(chars.length, size); bx = 130 + size/2; by = 130 + size/2; }
+  else if(S.view === 'lay'){ const L = S.lay; chars = [...S.text].filter(c => c.trim()); size = L.size/1000 * BW;
+    R = runPos(chars.length, size); bx = L.x/100*BW; by = L.y/100*BH; }
+  else return [];
+  return chars.map((ch, i) => { const a = S.adj[i] || {};
+    return { ch, i, bx: bx + R.pos[i][0], by: by + R.pos[i][1],
+      x: bx + R.pos[i][0] + (a.dx||0)*size, y: by + R.pos[i][1] + (a.dy||0)*size, size: size*(a.s||1), base: size }; });
+}
+let pick = -1;   /* 選んでいる字（番目）。-1＝なし */
 function boardSize(){
   if(S.view === 'lay') return [S.lay.w, S.lay.h];
   /* 🔴 2026-08-30 木下「爆弾と右パネルには書かれているが、表示されているのは爆だけ」
@@ -1097,9 +1119,8 @@ function paint(g, W, H, opt){
   if(!(opt && opt.nobg) || S.inv){ g.fillStyle = bgCol(); g.fillRect(0,0,BW,BH); }
 
   if(S.view === 'one'){
-    const chars = bigChars(), size = 640, R = runPos(chars.length, size), pad = 130;
-    chars.forEach((ch, i) => {
-      const px = pad + size/2 + R.pos[i][0], py = pad + size/2 + R.pos[i][1];
+    placeList(BW, BH).forEach(P => {
+      const ch = P.ch, size = P.size, px = P.x, py = P.y;
       if(升目){
         g.strokeStyle = 'rgba(28,28,30,.18)'; g.lineWidth = 1;
         g.strokeRect(px-size/2, py-size/2, size, size);
@@ -1147,13 +1168,16 @@ function paint(g, W, H, opt){
       if(svg) svg.push(`<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${col}" stroke-width="${wq.toFixed(1)}"/>`); };
     seg(l,t,l+arm,t); seg(l+wq/2,t,l+wq/2,t+arm*0.62);
     seg(r-arm,b,r,b); seg(r-wq/2,b,r-wq/2,b-arm*0.62);
-    chars.forEach((ch,i) => {
-      drawGlyph(g, ch, x + R.pos[i][0], y0 + R.pos[i][1], size, col, svg);
-      if(!svg){ const gx = x + R.pos[i][0], gy = y0 + R.pos[i][1];
-        tsubuOver(g, ch, gx, gy, size); breakOver(g, ch, gx, gy, size);
-        dryOver(g, ch, gx, gy, size); }
+    placeList(BW, BH).forEach(P => {
+      drawGlyph(g, P.ch, P.x, P.y, P.size, col, svg);
+      if(!svg){ tsubuOver(g, P.ch, P.x, P.y, P.size); breakOver(g, P.ch, P.x, P.y, P.size);
+        dryOver(g, P.ch, P.x, P.y, P.size); }
     });
   }
+  /* 選んだ字の印＝画面だけ（出す絵には入らない） */
+  if(!opt && pick >= 0){ const P = placeList(BW, BH)[pick];
+    if(P){ g.save(); g.strokeStyle = '#d9480f'; g.lineWidth = Math.max(2, P.base*0.006); g.setLineDash([P.base*0.03, P.base*0.02]);
+      g.strokeRect(P.x - P.size/2, P.y - P.size/2, P.size, P.size); g.restore(); } }
   g.restore();
   return svg;
 }
@@ -1545,7 +1569,7 @@ $('eSVG').onclick = () => {
      + ((photo && S.view==='lay') ? ' ⚠️ 敷いた写真は入らない（ベクタにできない）' : ''));
 };
 function saveJSON(){ dl(new Blob([JSON.stringify({ text:S.text, src:S.src, fam:S.fam, cut:S.cut,
-  sheet:S.sheet, grid:S.grid, ink:S.ink, bg:S.bg, inv:S.inv, kumi:S.kumi, lay:S.lay, out:S.out }, null, 1)],{type:'application/json'}), 'uwasa.json');
+  sheet:S.sheet, grid:S.grid, ink:S.ink, bg:S.bg, inv:S.inv, kumi:S.kumi, lay:S.lay, out:S.out, adj:S.adj }, null, 1)],{type:'application/json'}), 'uwasa.json');
   stat('控えを保存した（⚠️ 書体ファイルと写真は入らない）'); }
 function loadJSON(txt){ try{ const o = JSON.parse(txt);
   S.text = o.text || S.text; S.fam = o.fam || S.fam; S.sheet = o.sheet || S.sheet;
@@ -1553,7 +1577,8 @@ function loadJSON(txt){ try{ const o = JSON.parse(txt);
   S.ink = o.ink || S.ink; S.bg = o.bg || S.bg; S.inv = o.inv || 0;
   Object.assign(S.cut, o.cut||{}); Object.assign(S.kumi, o.kumi||{});
   Object.assign(S.lay, o.lay||{}); Object.assign(S.out, o.out||{});
-  outCache.clear(); cutCache.clear(); coreCache.clear(); syncAll(); layout(); fit(); draw(); stat('控えを読んだ');
+  S.adj = Array.isArray(o.adj) ? o.adj : []; pick = -1;
+  outCache.clear(); cutCache.clear(); coreCache.clear(); syncAll(); layout(); fit(); draw(); stat('控えを読んだ'); commit();
 }catch(err){ stat('🔴 控えが読めなかった：'+err.message); } }
 $('eJSON').onclick = saveJSON;
 $('iJSON').onclick = () => $('fJSON').click();
@@ -1574,10 +1599,27 @@ function syncAll(){
 
 /* ══ 盤を触る・キー ══ */
 let drag = null;
+function boardXY(e){ const r = cv.getBoundingClientRect(), [W,H] = boardSize();
+  return [ (e.clientX - r.left)/r.width*W, (e.clientY - r.top)/r.height*H ]; }
+function hitGlyph(e){ if(S.view === 'sheet') return -1;
+  const [W,H] = boardSize(), [bx,by] = boardXY(e), L = placeList(W,H);
+  for(let k=L.length-1;k>=0;k--){ const P = L[k], h = P.size/2;
+    if(Math.abs(bx-P.x) <= h && Math.abs(by-P.y) <= h) return P.i; }
+  return -1; }
 $('stage').addEventListener('pointerdown', e => {
+  if(e.target !== cv && e.target !== $('stage')) return;
+  const i = hitGlyph(e);
+  if(i >= 0){ pick = i; const a = S.adj[i] || {}, [bx,by] = boardXY(e), [W,H] = boardSize();
+    drag = { glyph:i, bx, by, dx:a.dx||0, dy:a.dy||0, base: placeList(W,H)[i].base, moved:false };
+    syncPick(); draw(); return; }
+  if(pick >= 0){ pick = -1; syncPick(); draw(); }
   drag = { x:e.clientX-PX, y:e.clientY-PY }; $('stage').classList.add('panning'); });
-addEventListener('pointermove', e => { if(!drag) return; PX = e.clientX-drag.x; PY = e.clientY-drag.y; place(); });
-addEventListener('pointerup', () => { drag = null; $('stage').classList.remove('panning'); });
+addEventListener('pointermove', e => { if(!drag) return;
+  if(drag.glyph !== undefined){ const [bx,by] = boardXY(e), a = S.adj[drag.glyph] = S.adj[drag.glyph] || {};
+    a.dx = drag.dx + (bx-drag.bx)/drag.base; a.dy = drag.dy + (by-drag.by)/drag.base; drag.moved = true; draw(); return; }
+  PX = e.clientX-drag.x; PY = e.clientY-drag.y; place(); });
+addEventListener('pointerup', () => { if(drag && drag.glyph !== undefined && drag.moved){ commit(); stat('「'+(curChars()[drag.glyph]||'')+'」を動かした — ⌘Z で戻る'); }
+  drag = null; $('stage').classList.remove('panning'); });
 $('stage').addEventListener('wheel', e => { e.preventDefault();
   const r = cv.getBoundingClientRect(), mx = e.clientX-r.left, my = e.clientY-r.top;
   const nz = Math.max(0.06, Math.min(8, Z*(e.deltaY<0?1.09:1/1.09)));
@@ -1588,8 +1630,19 @@ $('zFit').onclick = fit;
 addEventListener('resize', fit);
 addEventListener('keydown', e => {
   const t = (e.target.tagName||'').toUpperCase();
+  const ty = (e.target.type||'').toLowerCase();
+  /* ⌘Z は字を打つ欄の中では欄の戻すに任せる。つまみ・ボタンの上では道具の戻す */
+  if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='z' && !(t === 'TEXTAREA' || (t === 'INPUT' && ty !== 'range' && ty !== 'color'))){
+    e.preventDefault(); if(e.shiftKey) redo(); else undo(); return; }
+  if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='y' && t !== 'TEXTAREA' && t !== 'INPUT'){ e.preventDefault(); redo(); return; }
   if(t === 'INPUT' || t === 'TEXTAREA') return;
   if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='s'){ e.preventDefault(); saveJSON(); return; }
+  if(pick >= 0){ const a = S.adj[pick] = S.adj[pick] || {}, st = e.shiftKey ? 0.05 : 0.01;
+    const mv = { ArrowLeft:[-st,0], ArrowRight:[st,0], ArrowUp:[0,-st], ArrowDown:[0,st] }[e.key];
+    if(mv){ e.preventDefault(); a.dx = (a.dx||0)+mv[0]; a.dy = (a.dy||0)+mv[1]; draw(); commitSoon(); return; }
+    if(e.key === '[' || e.key === ']'){ a.s = Math.max(0.4, Math.min(2, (a.s||1) * (e.key === ']' ? 1.03 : 1/1.03))); syncPick(); draw(); commitSoon(); return; }
+    if(e.key === 'Escape'){ pick = -1; syncPick(); draw(); return; }
+  }
   if(e.key === '0') fit();
   else if(e.key.toLowerCase() === 'r'){ S.cut.seed = 1 + (S.cut.seed % 99);
     $('seed').value = S.cut.seed; out('seed'); cutCache.clear(); draw(); stat('種を送った — 崩れ方が変わる'); }
@@ -1598,8 +1651,42 @@ addEventListener('keydown', e => {
   else if(e.key === '3'){ S.view='lay'; segOn('modes','lay'); layout(); fit(); draw(); }
 });
 
+/* ══⭐ 戻す（⌘Z）／やり直す（⌘⇧Z）── 2026-12-05 木下「command z で戻れるように」══
+   ⭐ 控えと同じ中身を丸ごと積む＝つまみ・組み・1字ずつの動かし・色、どれでも戻れる。
+   ⚠️ 積むのは「手を離したとき」（つまみの change・字を離したとき）。動かしている途中は積まない。 */
+function curChars(){ return S.view === 'one' ? bigChars() : [...S.text].filter(c => c.trim()); }
+function snapState(){ return JSON.stringify({ text:S.text, fam:S.fam, cut:S.cut, sheet:S.sheet, grid:S.grid,
+  ink:S.ink, bg:S.bg, inv:S.inv, kumi:S.kumi, lay:S.lay, out:S.out, adj:S.adj }); }
+let HIST = [], HI = -1, commitT = 0;
+function commit(){ const s = snapState(); if(HIST[HI] === s) return;
+  HIST = HIST.slice(0, HI+1); HIST.push(s); if(HIST.length > 200) HIST.shift(); HI = HIST.length-1; }
+function commitSoon(){ clearTimeout(commitT); commitT = setTimeout(commit, 400); }
+function restore(s){ const o = JSON.parse(s), famWas = S.fam;
+  S.text = o.text; S.fam = o.fam; S.sheet = o.sheet; S.grid = o.grid; S.ink = o.ink; S.bg = o.bg; S.inv = o.inv;
+  S.cut = Object.assign({}, o.cut); S.kumi = Object.assign({}, o.kumi); S.lay = Object.assign({}, o.lay);
+  S.out = Object.assign({}, o.out); S.adj = JSON.parse(JSON.stringify(o.adj||[]));
+  if(pick >= curChars().length) pick = -1;
+  outCache.clear(); cutCache.clear(); coreCache.clear(); syncAll(); syncPick(); layout(); draw();
+  if(S.fam !== famWas) loadFam(S.fam).then(() => { outCache.clear(); cutCache.clear(); coreCache.clear(); draw(); }); }
+function undo(){ clearTimeout(commitT); commit(); if(HI <= 0){ stat('これより前には戻れない'); return; }
+  HI--; restore(HIST[HI]); stat('戻した（⌘⇧Z でやり直す）　残り ' + HI + ' 手'); }
+function redo(){ if(HI >= HIST.length-1){ stat('やり直す手は無い'); return; }
+  HI++; restore(HIST[HI]); stat('やり直した'); }
+/* 手を離したときに積む：つまみ・欄・色（change）と、押したボタン（押した処理のあと） */
+document.addEventListener('change', e => { if(e.target.closest && e.target.closest('#fJSON')) return; commitSoon(); }, true);
+document.addEventListener('click', e => { if(e.target.closest && e.target.closest('button')) setTimeout(commitSoon, 0); });
+function syncPick(){ const ch = pick >= 0 ? curChars()[pick] : null;
+  $('oPick').textContent = ch ? '「' + ch + '」を選んでいる' : '—';
+  const sv = Math.round(((pick >= 0 && S.adj[pick] && S.adj[pick].s) || 1) * 100);
+  $('kPickS').value = sv; $('oPickS').textContent = sv; }
+$('kPickS').addEventListener('input', e => { if(pick < 0){ stat('先に盤の字を押して選ぶ'); return; }
+  const a = S.adj[pick] = S.adj[pick] || {}; a.s = (+e.target.value)/100; $('oPickS').textContent = e.target.value; draw(); });
+$('bPickReset').onclick = () => { if(pick < 0){ stat('先に盤の字を押して選ぶ'); return; }
+  S.adj[pick] = {}; syncPick(); draw(); stat('選んだ字をもとの位置・大きさに'); };
+$('bAdjReset').onclick = () => { S.adj = []; syncPick(); draw(); stat('全部の字をもとの位置・大きさに'); };
+
 /* ══ 立ち上げ ══ ⚠️ 書体が届いてから輪郭を拾う（届く前だと別の字を拾う） */
-syncAll(); layout(); fit(); draw();
+syncAll(); layout(); fit(); draw(); commit();
 if(document.fonts && document.fonts.ready){
   document.fonts.ready.then(() => { outCache.clear(); cutCache.clear(); coreCache.clear(); draw();
     stat('READY — ②のつまみが【全部の字に同じ規則で】掛かる'); });
